@@ -1,11 +1,10 @@
 import { base58 } from '@scure/base';
-import {
-  createAssociatedTokenAccountIdempotentInstruction, createTransferCheckedInstruction,
-  getAssociatedTokenAddressSync, ACCOUNT_SIZE, TOKEN_PROGRAM_ID,
-} from '@solana/spl-token';
 import { Connection, Keypair, PublicKey, SendTransactionError, SystemProgram, Transaction } from '@solana/web3.js';
 import { solanaChild } from './derive';
 import { BroadcastRejected, formatAmount } from './model';
+import {
+  ACCOUNT_SIZE, TOKEN_PROGRAM_ID, associatedTokenAddress, createAssociatedTokenAccountIdempotent, createTransferChecked,
+} from './spl';
 import type { Adapter, Network, Review, Transfer } from './model';
 
 const DEVNET_GENESIS = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
@@ -68,17 +67,17 @@ async function prepare(transfer: Transfer): Promise<Review> {
   let rent = 0n;
   if (asset.token) {
     const mint = new PublicKey(asset.token);
-    const destination = getAssociatedTokenAddressSync(mint, recipient);
+    const destination = associatedTokenAddress(mint, recipient);
     if (!(await rpc.getAccountInfo(destination, 'confirmed'))) {
       rent = BigInt(await rpc.getMinimumBalanceForRentExemption(ACCOUNT_SIZE));
-      tx.add(createAssociatedTokenAccountIdempotentInstruction(from, destination, recipient, mint));
+      tx.add(createAssociatedTokenAccountIdempotent(from, destination, recipient, mint));
     }
     let remaining = amount;
     for (const source of await tokenAccounts(rpc, from, mint)) {
       if (remaining === 0n) break;
       if (source.amount === 0n) continue;
       const part = source.amount > remaining ? remaining : source.amount;
-      tx.add(createTransferCheckedInstruction(source.address, mint, destination, from, part, asset.decimals));
+      tx.add(createTransferChecked(source.address, mint, destination, from, part, asset.decimals));
       remaining -= part;
     }
     if (remaining !== 0n) throw new Error('Insufficient USDC.');

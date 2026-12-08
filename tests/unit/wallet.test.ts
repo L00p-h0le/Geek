@@ -1,6 +1,6 @@
 import { mnemonicToSeedSync } from '@scure/bip39';
 import { base58, hex } from '@scure/base';
-import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from '@solana/spl-token';
+import { TOKEN_PROGRAM_ID, associatedTokenAddress } from '../../src/wallet/spl';
 import { Connection, PublicKey, Transaction as SolanaTransaction } from '@solana/web3.js';
 import { Address, OutScript, TEST_NETWORK, Transaction } from '@scure/btc-signer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -103,7 +103,7 @@ it('quotes the Solana USDC account deposit, signs locally, and broadcasts the re
   const recipient = solana.address(seed, 1, 'standard');
   const account = makeAccount('solana', 0, owner, 'standard');
   const asset = assetsFor(network)[1];
-  const ata = getAssociatedTokenAddressSync(new PublicKey(asset.token!), new PublicKey(owner));
+  const ata = associatedTokenAddress(new PublicKey(asset.token!), new PublicKey(owner));
   vi.spyOn(Connection.prototype, 'getGenesisHash').mockResolvedValue('EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG');
   vi.spyOn(Connection.prototype, 'getLatestBlockhash').mockImplementation(async function (this: Connection) {
     this.getBlockHeight = async () => 100;
