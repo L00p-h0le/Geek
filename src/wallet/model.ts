@@ -45,8 +45,23 @@ export interface Transfer {
   amount: bigint;
 }
 
+/**
+ * The network definitively refused a transaction, so resending the same bytes cannot succeed.
+ * Every other broadcast error leaves the outcome uncertain.
+ */
+export class BroadcastRejected extends Error {
+  constructor(reason: string) {
+    super(reason.length > 240 ? `${reason.slice(0, 237)}…` : reason);
+    this.name = 'BroadcastRejected';
+  }
+}
+
 export interface SignedTransfer {
   hash: string;
+  /**
+   * Resolves once the network accepts the transaction, including when it already knows it.
+   * Rejects with BroadcastRejected on a definitive refusal, or any other error when the outcome is unclear.
+   */
   broadcast: () => Promise<void>;
   expiresAtBlock?: number;
 }

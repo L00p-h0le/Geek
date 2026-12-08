@@ -12,10 +12,17 @@ async function restore(page: Page) {
   await expect(page.getByRole('heading', { name: 'Your assets' })).toBeVisible();
 }
 
+// Return from a mockRpc handler to answer with this JSON-RPC error message.
+class NodeError {
+  message: string;
+  constructor(message: string) { this.message = message; }
+}
+
 function mockRpc(route: Route, method: (name: string, params: string[]) => unknown) {
   const request = route.request().postDataJSON();
   const respond = (item: { id: number; method: string; params: string[] }) => {
     const result = method(item.method, item.params);
+    if (result instanceof NodeError) return { jsonrpc: '2.0', id: item.id, error: { code: -32000, message: result.message } };
     return result === undefined
       ? { jsonrpc: '2.0', id: item.id, error: { code: -32000, message: 'Unavailable in test' } }
       : { jsonrpc: '2.0', id: item.id, result };
@@ -24,6 +31,27 @@ function mockRpc(route: Route, method: (name: string, params: string[]) => unkno
 }
 
 const rpc = '**/ethereum-sepolia.publicnode.com/**';
+
+// A funded Sepolia account with nothing pending. Methods not listed answer with a JSON-RPC error.
+const sepolia: Record<string, unknown> = {
+  eth_chainId: '0xaa36a7', eth_getBalance: '0xde0b6b3a7640000',
+  eth_call: '0x' + '00'.repeat(32), eth_getTransactionCount: '0x0',
+  eth_estimateGas: '0x5208', eth_gasPrice: '0x3b9aca00',
+  eth_getBlockByNumber: {
+    hash: '0x' + '01'.repeat(32), parentHash: '0x' + '00'.repeat(32), number: '0x1', timestamp: '0x1',
+    nonce: '0x0000000000000000', difficulty: '0x0', gasLimit: '0x1c9c380', gasUsed: '0x0',
+    miner: '0x' + '00'.repeat(20), extraData: '0x', transactions: [], baseFeePerGas: '0x3b9aca00',
+  }, eth_getTransactionByHash: null,
+  eth_getTransactionReceipt: null, eth_blockNumber: '0x1',
+};
+
+async function sendEth(page: Page) {
+  await page.getByRole('navigation').getByRole('button', { name: 'Send', exact: true }).click();
+  await page.getByLabel('Recipient address').fill('0x0000000000000000000000000000000000000001');
+  await page.getByLabel('Amount (ETH)').fill('0.1');
+  await page.getByRole('button', { name: 'Review transfer' }).click();
+  await page.getByRole('button', { name: 'Confirm and send' }).click();
+}
 
 test.beforeEach(async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -115,17 +143,7 @@ test('hiding an account keeps the other signer and an unacknowledged broadcast k
   const signed: Transaction[] = [];
   await page.route(rpc, route => mockRpc(route, (method, params) => {
     if (method === 'eth_sendRawTransaction') { signed.push(Transaction.from(params[0])); return undefined; }
-    return {
-      eth_chainId: '0xaa36a7', eth_getBalance: '0xde0b6b3a7640000',
-      eth_call: '0x' + '00'.repeat(32), eth_getTransactionCount: '0x0',
-      eth_estimateGas: '0x5208', eth_gasPrice: '0x3b9aca00',
-      eth_getBlockByNumber: {
-        hash: '0x' + '01'.repeat(32), parentHash: '0x' + '00'.repeat(32), number: '0x1', timestamp: '0x1',
-        nonce: '0x0000000000000000', difficulty: '0x0', gasLimit: '0x1c9c380', gasUsed: '0x0',
-        miner: '0x' + '00'.repeat(20), extraData: '0x', transactions: [], baseFeePerGas: '0x3b9aca00',
-      }, eth_getTransactionByHash: null,
-      eth_getTransactionReceipt: null, eth_blockNumber: '0x1',
-    }[method];
+    return sepolia[method];
   }));
   await restore(page);
   await page.getByRole('button', { name: 'Wallet settings' }).click();
@@ -149,6 +167,43 @@ test('hiding an account keeps the other signer and an unacknowledged broadcast k
   await page.getByRole('button', { name: 'Retry same transaction' }).click();
   await expect.poll(() => signed.length).toBe(2);
   expect(signed[0].hash).toBe(signed[1].hash);
+});
+
+test('a rejected broadcast fails with the node reason and does not block the next transfer', async ({ page }) => {
+  let sends = 0;
+  await page.route(rpc, route => mockRpc(route, method => {
+    if (method !== 'eth_sendRawTransaction') return sepolia[method];
+    sends++;
+    return new NodeError('insufficient funds for gas * price + value');
+  }));
+  await restore(page);
+  await sendEth(page);
+  await expect(page.getByText('Failed', { exact: true })).toBeVisible();
+  await expect(page.getByText('Rejected: insufficient funds for gas * price + value')).toBeVisible();
+  await expect(page.getByRole('status')).toContainText('The network rejected this transfer');
+  await expect(page.getByRole('button', { name: 'Retry same transaction' })).toHaveCount(0);
+  expect(sends).toBe(1);
+
+  await page.getByRole('navigation').getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.getByText('Check the previous transfer in Activity')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Review transfer' })).toBeEnabled();
+});
+
+test('a failed status lookup keeps a pending transfer pending', async ({ page }) => {
+  let lookups = 0;
+  await page.route(rpc, route => mockRpc(route, (method, params) => {
+    if (method === 'eth_sendRawTransaction') return Transaction.from(params[0]).hash;
+    if (method === 'eth_getTransactionReceipt') { lookups++; return undefined; }
+    return sepolia[method];
+  }));
+  await restore(page);
+  await sendEth(page);
+  await expect(page.getByText('Pending', { exact: true })).toBeVisible();
+  // Checks never overlap, so a second lookup proves the first one finished, including its error handling.
+  const check = page.getByRole('button', { name: 'Check status' });
+  await expect.poll(async () => { await check.click(); return lookups; }).toBeGreaterThan(1);
+  await expect(page.getByText('Pending', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Retry same transaction' })).toHaveCount(0);
 });
 
 test('Escape closes a keyboard-accessible confirmation and returns focus', async ({ page }) => {

@@ -3,8 +3,9 @@ import {
   createAssociatedTokenAccountIdempotentInstruction, createTransferCheckedInstruction,
   getAssociatedTokenAddressSync, ACCOUNT_SIZE, TOKEN_PROGRAM_ID,
 } from '@solana/spl-token';
-import { Connection, Keypair, PublicKey, SystemProgram, Transaction } from '@solana/web3.js';
+import { Connection, Keypair, PublicKey, SendTransactionError, SystemProgram, Transaction } from '@solana/web3.js';
 import { solanaChild } from './derive';
+import { BroadcastRejected } from './model';
 import type { Adapter, Network, Review, Transfer } from './model';
 
 const DEVNET_GENESIS = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
@@ -28,6 +29,24 @@ async function tokenAccounts(rpc: Connection, owner: PublicKey, mint: PublicKey)
   return result.value.filter(item => item.account.owner.equals(TOKEN_PROGRAM_ID)).map(item => ({
     address: item.pubkey, amount: BigInt(item.account.data.parsed.info.tokenAmount.amount),
   })).sort((a, b) => a.amount === b.amount ? 0 : a.amount > b.amount ? -1 : 1);
+}
+
+/**
+ * A preflight failure means the RPC refused to forward the transaction. Node health, rate-limit and
+ * network errors leave the outcome unclear.
+ */
+export async function sendRaw(rpc: Connection, raw: Parameters<Connection['sendRawTransaction']>[0]) {
+  try {
+    await rpc.sendRawTransaction(raw, { preflightCommitment: 'confirmed', maxRetries: 2 });
+  } catch (error) {
+    if (!(error instanceof SendTransactionError)) throw error;
+    const reason = error.transactionError.message;
+    if (/already been processed/i.test(reason)) return;
+    if (/^Transaction simulation failed|signature verification fail|precompile verification fail/i.test(reason)) {
+      throw new BroadcastRejected(reason.replace(/^Transaction simulation failed:\s*/i, ''));
+    }
+    throw error;
+  }
 }
 
 async function prepare(transfer: Transfer): Promise<Review> {
@@ -82,9 +101,7 @@ async function prepare(transfer: Transfer): Promise<Review> {
       tx.sign(signer);
       const raw = tx.serialize();
       const hash = base58.encode(tx.signature!);
-      return { hash, expiresAtBlock: lastValidBlockHeight, broadcast: async () => {
-        await rpc.sendRawTransaction(raw, { preflightCommitment: 'confirmed', maxRetries: 2 });
-      } };
+      return { hash, expiresAtBlock: lastValidBlockHeight, broadcast: () => sendRaw(rpc, raw) };
     },
   };
 }

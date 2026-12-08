@@ -175,6 +175,7 @@ input::placeholder, textarea::placeholder { color: #a6a6a6; }
 .receipt { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin: 0 0 12px; padding: 0 0 12px; border-bottom: 1px solid #393939; overflow-wrap: anywhere; }
 .receipt:last-child { padding-bottom: 0; margin-bottom: 0; border: 0; }
 .receipt small { display: block; margin-top: 4px; }
+.receipt .receipt-reason { color: var(--error); }
 .receipt-links { display: flex; flex-wrap: wrap; align-items: center; gap: 13px; grid-column: 1 / -1; font-size: .88rem; }
 .receipt-links a { display: inline-flex; align-items: center; gap: 5px; }
 .status { background: #32301d; color: #f7dea2; align-self: start; border-radius: 3px; font-size: .8rem; padding: 5px 8px; }

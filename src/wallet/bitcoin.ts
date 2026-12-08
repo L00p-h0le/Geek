@@ -1,6 +1,7 @@
 import { hex } from '@scure/base';
 import { HDKey } from '@scure/bip32';
 import { Address, OutScript, p2wpkh, TEST_NETWORK, Transaction } from '@scure/btc-signer';
+import { BroadcastRejected } from './model';
 import type { Account, Adapter, Network, Review, Transfer } from './model';
 
 const GENESIS = '00000000da84f2bafbbc53dee25a72ae507ff4914b867c565be350b0da8bf043';
@@ -138,6 +139,22 @@ export function selectCoins<T extends { amount: bigint }>(coins: T[], amount: bi
   throw new Error('Insufficient confirmed BTC for the amount and fee.');
 }
 
+// Bitcoin Core replies meaning this transaction is already in the mempool or a block.
+const alreadyAccepted = /txn-already-in-mempool|txn-already-known|already in (?:the )?block ?chain|outputs already in utxo set/i;
+
+/** Esplora answers HTTP 400 when Bitcoin Core refuses the transaction. Other failures leave the outcome unclear. */
+export async function submitRaw(network: Network, raw: string, hash: string) {
+  const response = await request(network, '/tx', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: raw });
+  const body = (await response.text()).trim();
+  if (response.ok) {
+    if (body !== hash) throw new Error('The Bitcoin API did not acknowledge this transaction ID.');
+    return;
+  }
+  if (response.status !== 400) throw new Error(`Bitcoin testnet request failed (HTTP ${response.status}).`);
+  if (alreadyAccepted.test(body)) return;
+  throw new BroadcastRejected(/"message"\s*:\s*"([^"]+)"/.exec(body)?.[1] ?? (body || 'The Bitcoin network rejected this transaction.'));
+}
+
 async function prepare(transfer: Transfer, seed: Uint8Array): Promise<Review> {
   const { network, account, amount } = transfer;
   const recipient = transfer.recipient.trim();
@@ -198,8 +215,7 @@ async function prepare(transfer: Transfer, seed: Uint8Array): Promise<Review> {
       const raw = hex.encode(psbt.extract());
       const hash = psbt.id;
       return { hash, broadcast: async () => {
-        const response = await read(network, '/tx', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: raw });
-        if ((await response.text()).trim() !== hash) throw new Error('The Bitcoin API did not acknowledge this transaction ID.');
+        await submitRaw(network, raw, hash);
         discovery.delete(account);
       } };
     },

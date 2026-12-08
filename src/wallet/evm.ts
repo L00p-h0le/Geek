@@ -1,5 +1,6 @@
 import { Contract, HDNodeWallet, Interface, JsonRpcProvider, Transaction, getAddress, keccak256 } from 'ethers';
 import type { TransactionRequest } from 'ethers';
+import { BroadcastRejected } from './model';
 import type { Adapter, Network, Review, Transfer } from './model';
 
 const abi = new Interface([
@@ -23,6 +24,33 @@ async function provider(network: Network) {
     throw new Error('The RPC is connected to the wrong network.');
   }
   return rpc;
+}
+
+// Node replies meaning the transaction is already in the mempool.
+const alreadyAccepted = /already known|known transaction|already imported|already exists/i;
+// Node replies that refuse this exact transaction. Gateway, rate-limit and internal errors are deliberately absent.
+const refused = new RegExp([
+  'insufficient funds', 'nonce too low', 'underpriced', 'fee cap', 'max fee per gas less than',
+  'base fee exceeds gas limit', 'intrinsic gas too low', 'exceeds block gas limit', 'invalid sender',
+  'tx type not supported', 'oversized data', 'exceeds the configured cap',
+].join('|'), 'i');
+
+function nodeMessage(error: unknown): string | undefined {
+  // ethers keeps the JSON-RPC error at info.error for mapped codes and at error for UNKNOWN_ERROR.
+  const shape = error as { info?: { error?: { message?: unknown } }; error?: { message?: unknown } } | null;
+  const text = shape?.info?.error?.message ?? shape?.error?.message;
+  return typeof text === 'string' ? text : undefined;
+}
+
+export async function sendRaw(rpc: JsonRpcProvider, raw: string) {
+  try {
+    await rpc.broadcastTransaction(raw);
+  } catch (error) {
+    const reason = nodeMessage(error);
+    if (reason && alreadyAccepted.test(reason)) return;
+    if (reason && refused.test(reason)) throw new BroadcastRejected(reason);
+    throw error;
+  }
 }
 
 async function prepare(transfer: Transfer): Promise<Review> {
@@ -77,7 +105,7 @@ async function prepare(transfer: Transfer): Promise<Review> {
         throw new Error('The account or fee changed. Reopen the review before sending.');
       }
       const raw = await signer.signTransaction(unsigned);
-      return { hash: keccak256(raw), broadcast: async () => { await rpc.broadcastTransaction(raw); } };
+      return { hash: keccak256(raw), broadcast: () => sendRaw(rpc, raw) };
     },
   };
 }

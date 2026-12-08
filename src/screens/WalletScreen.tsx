@@ -6,6 +6,8 @@ import {
 import { ConfirmDialog } from './ConfirmDialog';
 import { RecoveryWords } from './RevealText';
 import { copy } from './clipboard';
+import { settle } from '../wallet/broadcast';
+import type { Settlement } from '../wallet/broadcast';
 import { assetsFor, loadAdapter, networks } from '../wallet/networks';
 import { formatAmount, makeAccount, message, parseAmount } from '../wallet/model';
 import type { Account, Asset, Balance, ChainStatus, Network, NetworkId, Review, SolanaMode } from '../wallet/model';
@@ -23,7 +25,18 @@ interface Receipt {
   summary: string;
   status: ChainStatus;
   expiresAtBlock?: number;
+  reason?: string;
 }
+
+const statusOf = (item: Pick<Receipt, 'network' | 'hash' | 'expiresAtBlock'>) => () =>
+  loadAdapter(item.network.family).then(adapter => adapter.status(item.network, item.hash, item.expiresAtBlock));
+
+const outcomeNotice: Record<ChainStatus, string> = {
+  pending: 'Transfer submitted.',
+  confirmed: 'Transfer confirmed.',
+  failed: 'The network rejected this transfer. See Activity for the reason.',
+  unknown: 'Broadcast wasn’t acknowledged. Check this transaction ID before sending again.',
+};
 
 type Screen = 'assets' | 'send' | 'receive' | 'activity' | 'settings';
 
@@ -178,7 +191,7 @@ function ReceiptStatus({ item, update }: { item: Receipt; update: (status: Chain
         const result = await adapter.status(item.network, item.hash, item.expiresAtBlock);
         if (active) updateRef.current(result);
       } catch {
-        if (active) updateRef.current('unknown');
+        // A failed lookup says nothing about the transfer, so keep the last known status.
       } finally {
         running = false;
       }
@@ -269,6 +282,13 @@ export function WalletScreen({ session, endSession }: { session: Session; endSes
     }
   }
 
+  function record(id: string, outcome: Settlement) {
+    if (outcome.status === 'unknown') return;
+    if (outcome.status === 'confirmed' || outcome.status === 'failed') rebroadcasts.current.delete(id);
+    setActivity(current => current.map(entry => entry.id === id && entry.status === 'unknown'
+      ? { ...entry, status: outcome.status, reason: outcome.reason } : entry));
+  }
+
   async function submit(review: Review) {
     if (sending.current) return;
     sending.current = true;
@@ -283,13 +303,9 @@ export function WalletScreen({ session, endSession }: { session: Session; endSes
       rebroadcasts.current.set(id, signed.broadcast);
       setActivity(current => [item, ...current]);
       setScreen('activity');
-      try {
-        await signed.broadcast();
-        setActivity(current => current.map(entry => entry.id === id && entry.status === 'unknown' ? { ...entry, status: 'pending' } : entry));
-        notify('Transfer submitted.');
-      } catch {
-        notify('Broadcast wasn’t acknowledged. Check this transaction ID before sending again.');
-      }
+      const outcome = await settle(signed.broadcast, statusOf(item));
+      record(id, outcome);
+      notify(outcomeNotice[outcome.status]);
       setRevision(current => current + 1);
     } finally {
       sending.current = false;
@@ -303,12 +319,11 @@ export function WalletScreen({ session, endSession }: { session: Session; endSes
     sending.current = true;
     setBusy(true);
     try {
-      await broadcast();
-      setActivity(current => current.map(entry => entry.id === item.id && entry.status === 'unknown'
-        ? { ...entry, status: 'pending' } : entry));
-      notify('Resubmitted the same transaction.');
-    } catch {
-      notify('Broadcast still unacknowledged. Check the existing transaction ID.');
+      const outcome = await settle(broadcast, statusOf(item));
+      record(item.id, outcome);
+      notify(outcome.status === 'pending' ? 'Resubmitted the same transaction.'
+        : outcome.status === 'unknown' ? 'Broadcast still unacknowledged. Check the existing transaction ID.'
+          : outcomeNotice[outcome.status]);
     } finally {
       sending.current = false;
       setBusy(false);
@@ -392,7 +407,8 @@ export function WalletScreen({ session, endSession }: { session: Session; endSes
           {screen === 'activity' && <div className="panel activity-panel">
             {!activity.length && <p className="muted">No transfers this session. Your submitted transfers will appear here.</p>}
             {activity.map(item => <article className="receipt" key={item.id}>
-              <div><strong>{item.summary}</strong><small>{item.network.name}</small></div>
+              <div><strong>{item.summary}</strong><small>{item.network.name}</small>
+                {item.reason && <small className="receipt-reason">Rejected: {item.reason}</small>}</div>
               <span className={`status ${item.status}`} aria-live="polite">{labels[item.status]}</span>
               <div className="receipt-links">
                 <a href={item.network.explorer(item.hash)} target="_blank" rel="noreferrer">Explorer <ExternalLink size={14} /></a>
