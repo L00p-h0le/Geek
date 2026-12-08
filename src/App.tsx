@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { generateMnemonic, mnemonicToSeed, validateMnemonic } from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english.js';
 import { ArrowLeft, ArrowRight, Copy, Eye, EyeOff, LockKeyhole } from 'lucide-react';
@@ -42,6 +42,19 @@ export default function App() {
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const [session, setSession] = useState<Session | null>(null);
   const [positions, setPositions] = useState(pickPositions);
+
+  // Nothing is stored, so reloading or closing the tab loses an open session or an unverified new phrase.
+  // Browsers show their own "Leave site?" text; custom messages are ignored.
+  const atRisk = session !== null || step === 'backup' || step === 'verify';
+  useEffect(() => {
+    if (!atRisk) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true; // Older browsers show the prompt only when this is set.
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [atRisk]);
 
   function start() {
     try {

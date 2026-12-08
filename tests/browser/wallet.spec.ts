@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import type { Page, Route } from '@playwright/test';
+import type { Dialog, Page, Route } from '@playwright/test';
 import { Transaction } from 'ethers';
 
 const phrase = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
@@ -51,6 +51,16 @@ async function sendEth(page: Page) {
   await page.getByLabel('Amount (ETH)').fill('0.1');
   await page.getByRole('button', { name: 'Review transfer' }).click();
   await page.getByRole('button', { name: 'Confirm and send' }).click();
+}
+
+// Reloads through the browser's "Leave site?" warning, failing if the warning doesn't appear.
+async function reloadPastWarning(page: Page) {
+  const dialog = page.waitForEvent('dialog');
+  const reload = page.reload();
+  const warning = await dialog;
+  expect(warning.type()).toBe('beforeunload');
+  await warning.accept();
+  await reload;
 }
 
 test.beforeEach(async ({ page }) => {
@@ -110,7 +120,7 @@ test('mobile recovery fits, supports reduced motion, and stays session only', as
   await page.getByRole('button', { name: 'Open wallet' }).click();
   await expect(page.getByRole('heading', { name: 'Your assets' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
-  await page.reload();
+  await reloadPastWarning(page);
   await expect(page.getByRole('button', { name: 'Generate Seed Phrase' })).toBeVisible();
 });
 
@@ -128,7 +138,7 @@ test('mobile and desktop balances use explicit network, and clipboard rejection 
   await expect(page.getByRole('status')).toContainText('Clipboard access failed');
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(page.getByRole('navigation', { name: 'Wallet navigation' })).toBeVisible();
-  await page.reload();
+  await reloadPastWarning(page);
   await expect(page.getByRole('button', { name: 'Generate Seed Phrase' })).toBeVisible();
 });
 
@@ -238,6 +248,39 @@ test('switching assets keeps the recipient and clears the amount and review', as
   await expect(page.getByRole('heading', { name: 'Review transfer' })).toHaveCount(0);
   await expect(page.getByLabel('Recipient address')).toHaveValue('0x0000000000000000000000000000000000000001');
   await expect(page.getByLabel('Amount (USDC)')).toHaveValue('');
+});
+
+test('leaving warns only while a new phrase or an open session would be lost', async ({ page }) => {
+  const warnings: string[] = [];
+  const stay = (dialog: Dialog) => { warnings.push(dialog.type()); void dialog.dismiss(); };
+  page.on('dialog', stay);
+
+  // Nothing to lose on the restore screen.
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Restore wallet' }).click();
+  await page.reload();
+  expect(warnings).toEqual([]);
+
+  // An unverified new phrase: choosing to stay keeps it on screen.
+  await page.getByRole('button', { name: 'Generate Seed Phrase' }).click();
+  await page.getByRole('button', { name: 'Reveal phrase' }).click();
+  const first = await page.locator('.phrase-word .sr-only').first().textContent();
+  await page.evaluate(() => location.reload());
+  expect(warnings).toEqual(['beforeunload']);
+  await expect(page.locator('.phrase-word .sr-only').first()).toHaveText(first!);
+  page.off('dialog', stay);
+  await reloadPastWarning(page);
+  await expect(page.getByRole('button', { name: 'Generate Seed Phrase' })).toBeVisible();
+
+  // An open session warns until it is ended.
+  page.on('dialog', stay);
+  await restore(page);
+  await page.getByRole('button', { name: 'Wallet settings' }).click();
+  await page.getByRole('button', { name: 'End session' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'End session' }).click();
+  await expect(page.getByRole('button', { name: 'Generate Seed Phrase' })).toBeVisible();
+  await page.reload();
+  expect(warnings).toEqual(['beforeunload']);
 });
 
 test('Escape closes a keyboard-accessible confirmation and returns focus', async ({ page }) => {
