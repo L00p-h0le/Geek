@@ -1,15 +1,10 @@
-import { defineConfig } from 'vite'
-import react from '@vitejs/plugin-react'
-import { nodePolyfills } from 'vite-plugin-node-polyfills'
-import tailwindcss from '@tailwindcss/vite'
-import path from 'path'
+import { createRequire } from 'node:module';
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
 
-// https://vitejs.dev/config/
+const require = createRequire(import.meta.url);
+
 export default defineConfig({
-  plugins: [react(), nodePolyfills(), tailwindcss()],
-  resolve: {
-    alias: {
-      '@': path.resolve(__dirname, './src'),
-    },
-  },
-})
+  plugins: [react()],
+  resolve: { alias: [{ find: /^buffer$/, replacement: require.resolve('buffer/') }] },
+});

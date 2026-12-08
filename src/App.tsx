@@ -1,266 +1,181 @@
-import { useState } from "react";
-import { motion } from "motion/react";
-import { generateMnemonic } from "bip39";
-import { EthWallet } from "./components/Ethereum";
-import { SolanaWallet } from "./components/Solana";
-import { Toast } from "./components/Toast";
-import { BorderTrail } from "./components/motion-primitives/border-trail";
-import { TextScramble } from "./components/motion-primitives/text-scramble";
-import { TextEffect } from "./components/motion-primitives/text-effect";
+import { useState } from 'react';
+import { generateMnemonic, mnemonicToSeed, validateMnemonic } from '@scure/bip39';
+import { wordlist } from '@scure/bip39/wordlists/english.js';
+import { ArrowLeft, ArrowRight, Copy, Eye, EyeOff, LockKeyhole } from 'lucide-react';
+import { ConfirmDialog } from './screens/ConfirmDialog';
+import type { Confirmation } from './screens/ConfirmDialog';
+import { RecoveryWords, RevealText } from './screens/RevealText';
+import { copy } from './screens/clipboard';
+import { WalletScreen } from './screens/WalletScreen';
+import { message } from './wallet/model';
+import type { SolanaMode } from './wallet/model';
 
-type WalletType = "ethereum" | "solana";
+type Step = 'welcome' | 'backup' | 'verify' | 'restore';
+interface Session {
+  phrase: string;
+  seed: Uint8Array;
+  mode: SolanaMode;
+}
 
-function App() {
-  const [mnemonic, setMnemonic] = useState<string | null>(null);
-  const [toast, setToast] = useState<{ message: string; type: "success" | "error" | "info" } | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [generationKey, setGenerationKey] = useState(0);
-  const [selectedWallet, setSelectedWallet] = useState<WalletType | null>(null);
+const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ');
 
-  const handleGenerate = () => {
-    const mn = generateMnemonic();
-    setMnemonic(mn);
-    setGenerationKey((prev) => prev + 1);
-    setToast({ message: "Seed phrase generated", type: "success" });
-  };
+export default function App() {
+  const [step, setStep] = useState<Step>('welcome');
+  const [draft, setDraft] = useState('');
+  const [answers, setAnswers] = useState<string[]>(['', '', '']);
+  const [visible, setVisible] = useState(false);
+  const [legacy, setLegacy] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [clipboardStatus, setClipboardStatus] = useState('');
+  const [error, setError] = useState('');
+  const [confirmation, setConfirmation] = useState<Confirmation>();
+  const [session, setSession] = useState<Session | null>(null);
+  const positions = [2, 6, 10];
 
-  const handleCopyMnemonic = () => {
-    if (!mnemonic) return;
-    navigator.clipboard.writeText(mnemonic);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
-
-  const words = mnemonic ? mnemonic.split(" ") : [];
-
-  // ─── Wallet Page (full-page view when a blockchain is selected) ─── 
-  if (selectedWallet) {
-    return (
-      <div className="min-h-screen bg-bg text-text">
-        <header className="sticky top-0 z-40 bg-bg/90 backdrop-blur-md border-b border-primary/30">
-          <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
-            <h1 className="text-2xl font-bold tracking-[0.4em] text-text">
-              G33K
-            </h1>
-          </div>
-        </header>
-
-        <section className="max-w-6xl mx-auto px-6 py-10">
-          {selectedWallet === "ethereum" ? (
-            <EthWallet mnemonic={mnemonic} />
-          ) : (
-            <SolanaWallet mnemonic={mnemonic} />
-          )}
-        </section>
-
-        {toast && (
-          <Toast
-            message={toast.message}
-            type={toast.type}
-            onClose={() => setToast(null)}
-          />
-        )}
-      </div>
-    );
+  function start() {
+    try {
+      setDraft(generateMnemonic(wordlist));
+      setClipboardStatus('');
+      setAnswers(['', '', '']);
+      setVisible(false);
+      setError('');
+      setLegacy(false);
+      setStep('backup');
+    } catch (cause) {
+      setError(message(cause));
+    }
   }
 
-  // ─── Landing Page (single viewport) ─── 
-  return (
-    <div className="h-screen bg-bg text-text flex flex-col overflow-hidden">
-      {/* ─── Top Bar ─── */}
-      <header className="shrink-0 bg-bg/90 backdrop-blur-md border-b border-primary/30">
-        <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
-          <h1 className="text-2xl font-bold tracking-[0.4em] text-text">
-            <TextEffect per="char" preset="fade">
-              G33K
-            </TextEffect>
-          </h1>
+  async function unlock(phrase: string, mode: SolanaMode) {
+    setError('');
+    if (!validateMnemonic(phrase, wordlist)) {
+      setError('Enter a valid English BIP39 recovery phrase, in order.');
+      return;
+    }
+    setWorking(true);
+    try {
+      const seed = await mnemonicToSeed(phrase);
+      setSession({ phrase, seed, mode });
+      setDraft('');
+      setAnswers(['', '', '']);
+      setStep('welcome');
+    } catch (cause) {
+      setError(message(cause));
+    } finally {
+      setWorking(false);
+    }
+  }
 
+  if (session) {
+    return <WalletScreen session={session} endSession={() => {
+      session.seed.fill(0);
+      setSession(null);
+      setVisible(false);
+    }} />;
+  }
+
+  const words = draft.split(' ');
+  return (
+    <div className="onboard-shell">
+      <header className="onboard-header">
+        <div className="onboard-bar">
+          <span className="brand"><RevealText text="G33K" /></span>
+          {step !== 'welcome' && <span className="testnet-label"><span /> Testnet only</span>}
         </div>
       </header>
-
-      {/* ─── Main Content (fills remaining viewport) ─── */}
-      <main className="flex-1 flex flex-col items-center justify-center px-6 overflow-y-auto">
-        <div className="w-full max-w-2xl">
-
-          {/* ─── Welcome Page (before seed phrase) ─── */}
-          {!mnemonic && (
-            <div className="flex flex-col items-center justify-center space-y-0">
-              <TextEffect
-                per="char"
-                delay={0.5}
-                as="h2"
-                className="text-4xl font-bold tracking-[0.25em] text-text mb-3"
-                variants={{
-                  container: {
-                    hidden: { opacity: 0 },
-                    visible: {
-                      opacity: 1,
-                      transition: { staggerChildren: 0.05 },
-                    },
-                  },
-                  item: {
-                    hidden: { opacity: 0, rotateX: 90, y: 10 },
-                    visible: {
-                      opacity: 1,
-                      rotateX: 0,
-                      y: 0,
-                      transition: { duration: 0.2 },
-                    },
-                  },
-                }}
-              >
-                Welcome to G33K
-              </TextEffect>
-              <TextEffect
-                per="char"
-                delay={1.5}
-                as="p"
-                className="text-lg tracking-[0.15em] text-primary font-mono"
-              >
-                Your personalized Wallet Generator
-              </TextEffect>
-              <motion.div
-                className="pt-12"
-                initial={{ opacity: 0, filter: "blur(12px)" }}
-                animate={{ opacity: 1, filter: "blur(0px)" }}
-                transition={{ delay: 2.5, duration: 0.6 }}
-              >
-                <button
-                  onClick={handleGenerate}
-                  className="px-8 py-4 text-base font-medium bg-text text-bg hover:bg-accent rounded-sm transition-all duration-200 cursor-pointer"
-                >
-                  Generate Seed Phrase
-                </button>
-              </motion.div>
+      <main className={`onboard-main ${step === 'welcome' ? 'welcome' : ''}`} key={step}>
+        {step === 'welcome' ? (
+          <div className="welcome-hero">
+            <h1 className="welcome-title"><RevealText text="Welcome to G33K" delay={0.5} stagger={0.05} /></h1>
+            <p className="welcome-subtitle"><RevealText text="Your personalized Wallet Generator" delay={1.5} /></p>
+            <div className="welcome-actions">
+              <button className="button primary" onClick={start}>Generate Seed Phrase</button>
+              <button className="button primary" onClick={() => { setStep('restore'); setError(''); }}>Restore wallet</button>
             </div>
-          )}
-
-          {/* ─── Seed Phrase Page (after generation) ─── */}
-          {mnemonic && (
-            <div className="animate-fade-in-up">
-              {/* Recovery Phrase heading */}
-              <div className="text-center mb-6">
-                <h2 className="text-xl font-mono uppercase tracking-[0.15em] text-accent/70 mb-2">
-                  Recovery Phrase
-                </h2>
-                <p className="text-base text-primary font-mono">
-                  This is 12-word BIP39 mnemonic Seed Phrase.
-                </p>
-              </div>
-
-              {/* Seed phrase grid */}
-              <div className="relative bg-secondary/50 border border-primary/30 rounded-sm p-5 overflow-hidden">
-                <BorderTrail
-                  style={{
-                    boxShadow:
-                      '0px 0px 60px 30px rgb(255 255 255 / 50%), 0 0 100px 60px rgb(0 0 0 / 50%), 0 0 140px 90px rgb(0 0 0 / 50%)',
-                  }}
-                  size={100}
-                />
-
-                <div className="grid grid-cols-3 gap-2">
-                  {words.map((word, i) => (
-                    <div
-                      key={i}
-                      className="flex items-center gap-2 px-3 py-2 bg-bg/40 border border-primary/20 rounded-sm"
-                    >
-                      <span className="text-xs font-mono text-primary w-4 text-right select-none">
-                        {i + 1}
-                      </span>
-                      <TextScramble
-                        key={`${generationKey}-${i}`}
-                        className="text-base font-mono text-text"
-                        as="span"
-                        speed={0.03}
-                        trigger={true}
-                      >
-                        {word}
-                      </TextScramble>
-                    </div>
-                  ))}
+          </div>
+        ) : (
+          <>
+            <button className="button quiet" disabled={working} onClick={() => {
+              const reset = () => { setDraft(''); setVisible(false); setError(''); setStep('welcome'); };
+              if (step === 'backup' || step === 'verify') {
+                setConfirmation({ title: 'Discard this wallet?', detail: 'This clears the newly generated recovery phrase and returns to the start.', action: 'Discard wallet', accept: reset });
+              } else {
+                reset();
+              }
+            }}><ArrowLeft size={17} /> Back</button>
+            {step === 'backup' && (
+              <>
+                <div className="recovery-heading">
+                  <h1>Recovery Phrase</h1>
+                  <p className="muted">Write the 12 words down in order so you can restore this wallet after the session ends.</p>
                 </div>
-
-                {/* Copy + Regenerate */}
-                <div className="mt-4 flex items-center justify-between">
-                  <button
-                    onClick={handleCopyMnemonic}
-                    className="flex items-center gap-2 text-sm font-mono text-accent/50 hover:text-accent transition-colors duration-200 cursor-pointer"
-                  >
-                    <svg
-                      className="w-4 h-4"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <rect x="9" y="9" width="13" height="13" rx="2" strokeWidth="2" />
-                      <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" strokeWidth="2" />
-                    </svg>
-                    {copied ? "Copied to clipboard" : "Copy phrase"}
-                  </button>
-
-                  <button
-                    onClick={handleGenerate}
-                    className="text-sm font-mono text-accent/50 hover:text-accent transition-colors duration-200 cursor-pointer"
-                  >
-                    Regenerate
-                  </button>
+                <div className="phrase-panel">
+                  {visible ? <RecoveryWords words={words} />
+                    : <p className="phrase-hidden muted"><LockKeyhole size={17} /> Your recovery phrase is hidden.</p>}
+                  <div className="phrase-actions">
+                    <button className="button quiet" onClick={() => { setVisible(!visible); setClipboardStatus(''); }}>
+                      {visible ? <EyeOff size={17} /> : <Eye size={17} />}{visible ? 'Hide phrase' : 'Reveal phrase'}
+                    </button>
+                    {visible && <button className="button quiet" onClick={() => void copy(draft, setClipboardStatus)}>
+                      <Copy size={17} /> Copy phrase
+                    </button>}
+                    <button className="button quiet phrase-regenerate" onClick={() => {
+                      setConfirmation({ title: 'Replace recovery phrase?', detail: 'The current phrase will be cleared and a new wallet generated.', action: 'Replace phrase', accept: start });
+                    }}>Regenerate</button>
+                  </div>
+                  {visible && clipboardStatus && <p className="clipboard-status" role="status">{clipboardStatus}</p>}
                 </div>
-              </div>
-
-              {/* Warning sub-text */}
-              <p className="mt-3 text-center text-sm font-mono text-red-400/70">
-                Anyone with seed phrase will have access to your wallets. NEVER SHARE IT!!
-              </p>
-
-              {/* ─── Wallet Selection ─── */}
-              <div className="flex flex-col items-center gap-4 mt-8 animate-fade-in-up">
-                <h2 className="text-base font-mono uppercase tracking-[0.15em] text-accent/50">
-                  Select Blockchain
-                </h2>
-                <div className="flex gap-4">
-                  <button
-                    onClick={() => setSelectedWallet("ethereum")}
-                    className="px-8 py-3 text-base font-medium bg-text text-bg hover:bg-accent rounded-sm transition-all duration-200 cursor-pointer"
-                  >
-                    Ethereum
-                  </button>
-                  <button
-                    onClick={() => setSelectedWallet("solana")}
-                    className="px-8 py-3 text-base font-medium bg-text text-bg hover:bg-accent rounded-sm transition-all duration-200 cursor-pointer"
-                  >
-                    Solana
-                  </button>
+                <p className="recovery-warning">Anyone with this phrase can control your wallet. Keep it private.</p>
+                <div className="onboard-actions recovery-next">
+                  <button className="button primary" disabled={!visible} onClick={() => { setVisible(false); setStep('verify'); }}>Verify backup <ArrowRight size={17} /></button>
                 </div>
-              </div>
-            </div>
-          )}
-
-        </div>
+              </>
+            )}
+            {step === 'verify' && (
+              <form onSubmit={event => {
+                event.preventDefault();
+                if (!positions.every((position, index) => normalize(answers[index]) === words[position])) {
+                  setError('These words don’t match. Check your written backup and try again.');
+                  return;
+                }
+                void unlock(draft, 'standard');
+              }}>
+                <h1>Verify your backup</h1>
+                <p className="muted">Enter the requested words from your written copy.</p>
+                <div className="verify-grid">{positions.map((position, index) => (
+                  <label key={position}>Word {position + 1}
+                    <input autoComplete="off" autoCapitalize="none" spellCheck={false} type="password" required value={answers[index]}
+                      onChange={event => setAnswers(current => current.map((answer, i) => i === index ? event.target.value : answer))} />
+                  </label>
+                ))}</div>
+                <div className="onboard-actions">
+                  <button className="button primary" disabled={working}>{working ? 'Opening wallet…' : 'Open wallet'} <ArrowRight size={17} /></button>
+                  <button type="button" className="button secondary" disabled={working} onClick={() => { setError(''); setStep('backup'); }}>Review phrase</button>
+                </div>
+              </form>
+            )}
+            {step === 'restore' && (
+              <form onSubmit={event => { event.preventDefault(); void unlock(normalize(draft), legacy ? 'legacy' : 'standard'); }}>
+                <h1>Restore your wallet</h1>
+                <p className="muted">Enter your English recovery phrase. G33K keeps it in this tab for the current session.</p>
+                <label className="restore-label">Recovery phrase
+                  <textarea rows={4} autoComplete="off" autoCapitalize="none" spellCheck={false} required value={draft}
+                    onChange={event => setDraft(event.target.value)} />
+                </label>
+                <label className="checkbox"><input type="checkbox" checked={legacy} onChange={event => setLegacy(event.target.checked)} />
+                  Restore legacy G33K Solana addresses
+                </label>
+                <button className="button primary" disabled={working}>{working ? 'Restoring…' : 'Restore wallet'} <ArrowRight size={17} /></button>
+              </form>
+            )}
+          </>
+        )}
+        {error && <p className="error" role="alert">{error}</p>}
       </main>
-
-      {/* ─── Footer ─── */}
-      <footer className="shrink-0 border-t border-primary/10">
-        <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
-          <span className="text-sm font-mono text-primary">
-            G33K v0.1.0
-          </span>
-          <span className="text-sm font-mono text-primary/50">
-            HD Wallet Generator
-          </span>
-        </div>
+      <footer className="onboard-footer">
+        <div className="onboard-bar"><span>G33K v0.2.0</span><span>HD Wallet Generator</span></div>
       </footer>
-
-      {/* ─── Toast ─── */}
-      {toast && (
-        <Toast
-          message={toast.message}
-          type={toast.type}
-          onClose={() => setToast(null)}
-        />
-      )}
+      {confirmation && <ConfirmDialog confirmation={confirmation} close={() => setConfirmation(undefined)} />}
     </div>
   );
 }
-
-export default App;

@@ -1,69 +1,37 @@
 # G33K
 
-G33K is a sleek, minimalist multi-chain Web3 wallet designed for a seamless user experience. Built with performance and security in mind, G33K allows users to manage their digital assets across Ethereum and Solana with ease.
+G33K is a browser-based testnet wallet. Create or restore a wallet, select a network, and review test transfers before signing them in your browser.
 
-## Features
+| Network | Native asset | Test USDC |
+| --- | --- | --- |
+| Ethereum Sepolia | ETH | Yes |
+| Base Sepolia | ETH | Yes |
+| Arbitrum Sepolia | ETH | Yes |
+| Polygon Amoy | POL | Yes |
+| Solana Devnet | SOL | Yes |
+| Bitcoin Testnet4 | BTC | — |
 
-- **Multi-Chain Support**: Manage Ethereum (ETH) and Solana (SOL) assets in one unified interface.
-- **Secure Key Generation**: Industry-standard BIP39 mnemonic phrase generation for maximum security.
-- **Modern UI**: A premium dark-mode aesthetic with fluid animations and a focus on clarity.
-- **HD Wallet support**: Derive multiple accounts from a single seed phrase.
-- **Real-time Balance**: Instant balance updates across all derived wallets.
+The wallet keeps the recovery phrase, signing keys, and activity in memory for the current session. Reloading or ending the session clears them. Write down your phrase and copy any transaction IDs you want to keep. To restore old G33K Solana addresses, select **Restore legacy G33K Solana addresses** when restoring. For an additional account, enter its derivation index in **Wallet settings**.
 
-## Project Structure
+Testnet assets have no monetary value. Public RPC and explorer services can rate-limit or stop responding. If a broadcast is unacknowledged, use **Activity** to check the transaction ID or retry the same signed transaction.
 
-```text
-/src
-├── components      # React components including wallet implementations and animations
-├── hooks           # Custom React hooks (e.g., usePreventScroll for dialogs)
-├── lib             # Core blockchain logic and wallet derivation utilities
-├── App.tsx         # Main application logic and layout
-└── main.tsx        # Application entry point
+## Run locally
+
+Use Node.js 22.13+ in the 22.x series, Node.js 24.x, or Node.js 26 or newer.
+
+```sh
+npm ci
+npm run dev
 ```
 
-## Getting Started
+## Verify
 
-Follow these steps to set up the project locally:
+```sh
+npm run lint
+npm test
+npm run build
+npx playwright install chromium
+npm run test:e2e
+```
 
-### Prerequisites
-
-- Node.js (v18 or higher recommended)
-- npm or yarn
-
-### Installation
-
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/L00p-h0le/Geek.git
-   cd Geek
-   ```
-
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-
-3. Start the development server:
-   ```bash
-   npm run dev
-   ```
-
-4. Build for production:
-   ```bash
-   npm run build
-   ```
-
-## Tech Stack
-
-- **Framework**: React
-- **Bundler**: Vite
-- **Styling**: Tailwind CSS
-- **Animations**: Framer Motion & Motion Primitives
-- **Blockchain**:
-  - ethers.js (Ethereum)
-  - @solana/web3.js (Solana)
-- **Security**: bip39, ed25519-hd-key, tweetnacl
-
-## License
-
-Distributed under the MIT License.
+The automated tests use public seed fixtures and mocked chain responses. They never broadcast to a public network. The browser tests run against the built app.
