@@ -227,12 +227,15 @@ export const bitcoin: Adapter = {
   async receive(network, account, seed) { return (await scan(network, account, seed)).receive.address; },
   async balance(network, account, _asset, seed) {
     const { used } = await scan(network, account, seed);
+    // Esplora's UTXO list already leaves out outputs spent in the mempool, so unconfirmed entries are incoming only.
     let available = 0n;
     let pending = 0n;
     for (const owner of used) {
       const list: Utxo[] = await (await read(network, `/address/${owner.address}/utxo`)).json();
-      available += list.filter(item => item.status.confirmed).reduce((sum, item) => sum + BigInt(item.value), 0n);
-      pending += BigInt(owner.stats.mempool_stats.funded_txo_sum) - BigInt(owner.stats.mempool_stats.spent_txo_sum);
+      for (const item of list) {
+        if (item.status.confirmed) available += BigInt(item.value);
+        else pending += BigInt(item.value);
+      }
     }
     return { available, pending };
   },

@@ -102,7 +102,11 @@ test('mobile recovery fits, supports reduced motion, and stays session only', as
   await expect(page.locator('.phrase-scramble').first()).toBeHidden();
   const words = await page.locator('.phrase-word .sr-only').allTextContents();
   await page.getByRole('button', { name: 'Verify backup' }).click();
-  for (const index of [2, 6, 10]) await page.getByLabel(`Word ${index + 1}`).fill(words[index]);
+  await expect(page.getByLabel(/^Word \d+$/)).toHaveCount(3);
+  for (const field of await page.getByLabel(/^Word \d+$/).all()) {
+    const position = Number((await field.evaluate(input => input.parentElement!.textContent)).replace('Word ', ''));
+    await field.fill(words[position - 1]);
+  }
   await page.getByRole('button', { name: 'Open wallet' }).click();
   await expect(page.getByRole('heading', { name: 'Your assets' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
@@ -204,6 +208,36 @@ test('a failed status lookup keeps a pending transfer pending', async ({ page })
   await expect.poll(async () => { await check.click(); return lookups; }).toBeGreaterThan(1);
   await expect(page.getByText('Pending', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Retry same transaction' })).toHaveCount(0);
+});
+
+test('the backup check asks for a different set of words each time', async ({ page }) => {
+  await page.goto('/');
+  const asked = new Set<string>();
+  for (let attempt = 0; attempt < 6 && asked.size < 2; attempt++) {
+    await page.getByRole('button', { name: 'Generate Seed Phrase' }).click();
+    await page.getByRole('button', { name: 'Reveal phrase' }).click();
+    await page.getByRole('button', { name: 'Verify backup' }).click();
+    const labels = await page.locator('.verify-grid label').allTextContents();
+    expect(new Set(labels).size).toBe(3);
+    asked.add(labels.join());
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await page.getByRole('button', { name: 'Discard wallet' }).click();
+  }
+  expect(asked.size).toBeGreaterThan(1);
+});
+
+test('switching assets keeps the recipient and clears the amount and review', async ({ page }) => {
+  await page.route(rpc, route => mockRpc(route, method => sepolia[method]));
+  await restore(page);
+  await page.getByRole('navigation').getByRole('button', { name: 'Send', exact: true }).click();
+  await page.getByLabel('Recipient address').fill('0x0000000000000000000000000000000000000001');
+  await page.getByLabel('Amount (ETH)').fill('0.1');
+  await page.getByRole('button', { name: 'Review transfer' }).click();
+  await expect(page.getByRole('heading', { name: 'Review transfer' })).toBeVisible();
+  await page.getByLabel('Asset').selectOption({ label: 'USDC' });
+  await expect(page.getByRole('heading', { name: 'Review transfer' })).toHaveCount(0);
+  await expect(page.getByLabel('Recipient address')).toHaveValue('0x0000000000000000000000000000000000000001');
+  await expect(page.getByLabel('Amount (USDC)')).toHaveValue('');
 });
 
 test('Escape closes a keyboard-accessible confirmation and returns focus', async ({ page }) => {

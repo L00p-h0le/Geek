@@ -122,7 +122,18 @@ function Send({ network, account, asset, seed, busy, submit, hasUncertainTransfe
   const [review, setReview] = useState<Review>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const [formAsset, setFormAsset] = useState(asset.id);
   const inFlight = useRef(false);
+
+  // Switching assets keeps the recipient but clears the amount, whose units changed, and any open review.
+  if (formAsset !== asset.id) {
+    setFormAsset(asset.id);
+    setAmount('');
+    setReview(undefined);
+    setError('');
+  }
+  // A review that finishes after the asset changed belongs to the old asset, so it isn't shown.
+  const current = review?.transfer.asset.id === asset.id ? review : undefined;
 
   async function prepare() {
     if (inFlight.current || hasUncertainTransfer) return;
@@ -140,25 +151,25 @@ function Send({ network, account, asset, seed, busy, submit, hasUncertainTransfe
     }
   }
 
-  if (review) {
-    const fee = `${formatAmount(review.fee, network.decimals)} ${network.symbol}`;
+  if (current) {
+    const fee = `${formatAmount(current.fee, network.decimals)} ${network.symbol}`;
     return <div className="panel send-panel">
       <button className="button quiet" disabled={busy} onClick={() => { setReview(undefined); setError(''); }}><ArrowLeft size={17} /> Edit transfer</button>
       <h2>Review transfer</h2>
       <dl className="review-grid">
         <dt>Network</dt><dd>{network.name}</dd>
         <dt>From</dt><dd><code>{account.address}</code></dd>
-        <dt>To</dt><dd><code>{review.recipient}</code></dd>
-        <dt>Amount</dt><dd>{formatAmount(review.transfer.amount, asset.decimals)} {asset.symbol}</dd>
-        <dt>{review.feeLabel}</dt><dd>{fee}</dd>
-        {review.change !== undefined && <><dt>Change back to wallet</dt><dd>{formatAmount(review.change, network.decimals)} {network.symbol}</dd></>}
-        <dt>Total debit</dt><dd>{asset.token ? `${formatAmount(review.transfer.amount, asset.decimals)} ${asset.symbol} + ${fee}`
-          : `${formatAmount(review.transfer.amount + review.fee, network.decimals)} ${network.symbol}`}</dd>
+        <dt>To</dt><dd><code>{current.recipient}</code></dd>
+        <dt>Amount</dt><dd>{formatAmount(current.transfer.amount, asset.decimals)} {asset.symbol}</dd>
+        <dt>{current.feeLabel}</dt><dd>{fee}</dd>
+        {current.change !== undefined && <><dt>Change back to wallet</dt><dd>{formatAmount(current.change, network.decimals)} {network.symbol}</dd></>}
+        <dt>Total debit</dt><dd>{asset.token ? `${formatAmount(current.transfer.amount, asset.decimals)} ${asset.symbol} + ${fee}`
+          : `${formatAmount(current.transfer.amount + current.fee, network.decimals)} ${network.symbol}`}</dd>
       </dl>
-      {review.detail && <p className="muted">{review.detail}</p>}
+      {current.detail && <p className="muted">{current.detail}</p>}
       <button className="button primary" disabled={busy || hasUncertainTransfer} onClick={async () => {
         setError('');
-        try { await submit(review); } catch (cause) { setError(message(cause)); }
+        try { await submit(current); } catch (cause) { setError(message(cause)); }
       }}>{busy ? 'Signing and submitting…' : 'Confirm and send'} <ArrowUpRight size={17} /></button>
       {error && <p className="error" role="alert">{error}</p>}
     </div>;
@@ -400,7 +411,7 @@ export function WalletScreen({ session, endSession }: { session: Session; endSes
             <label className="asset-picker">Asset<select disabled={busy} value={asset.id} onChange={event => setAssetId(event.target.value)}>
               {assets.map(item => <option key={item.id} value={item.id}>{item.symbol}</option>)}
             </select></label>
-            {screen === 'send' ? <Send key={key} network={network} account={account} asset={asset} seed={session.seed} busy={busy} submit={submit}
+            {screen === 'send' ? <Send key={`${network.id}:${account.id}`} network={network} account={account} asset={asset} seed={session.seed} busy={busy} submit={submit}
               hasUncertainTransfer={activity.some(item => item.id.startsWith(`${network.id}:${account.id}:`) && item.status === 'unknown')} />
               : <Receive key={key} network={network} account={account} asset={asset} seed={session.seed} notify={notify} />}
           </>}

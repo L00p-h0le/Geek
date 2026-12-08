@@ -58,19 +58,24 @@ async function prepare(transfer: Transfer): Promise<Review> {
   const rpc = await provider(network);
   const recipient = getAddress(transfer.recipient.trim());
   if (/^0x0{40}$/i.test(recipient)) throw new Error('Enter a recipient other than the zero address.');
+  if (asset.token && recipient === getAddress(asset.token)) {
+    throw new Error(`That’s the ${asset.symbol} contract address. Enter the recipient’s wallet address.`);
+  }
   const request: TransactionRequest = asset.token
     ? { to: asset.token, data: abi.encodeFunctionData('transfer', [recipient, amount]), value: 0n }
     : { to: recipient, value: amount };
   const debit = asset.token ? 0n : amount;
   const balance = await rpc.getBalance(account.address, 'pending');
   if (balance <= debit) throw new Error(`Insufficient ${network.symbol} for the amount and fee.`);
+  // Check the token balance before estimating gas, which would otherwise fail first with a raw revert.
+  if (asset.token && await new Contract(asset.token, abi, rpc).balanceOf(account.address) < amount) {
+    throw new Error(`Insufficient ${asset.symbol} balance.`);
+  }
   const [gasLimit, pricing, nonce] = await Promise.all([
     rpc.estimateGas({ ...request, from: account.address }), rpc.getFeeData(),
     rpc.getTransactionCount(account.address, 'pending'),
   ]);
   if (asset.token) {
-    const token = new Contract(asset.token, abi, rpc);
-    if (await token.balanceOf(account.address) < amount) throw new Error('Insufficient token balance.');
     const result = await rpc.call({ ...request, from: account.address });
     if (result === '0x' || !abi.decodeFunctionResult('transfer', result)[0]) {
       throw new Error('The token transfer did not pass simulation.');

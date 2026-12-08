@@ -5,7 +5,7 @@ import {
 } from '@solana/spl-token';
 import { Connection, Keypair, PublicKey, SendTransactionError, SystemProgram, Transaction } from '@solana/web3.js';
 import { solanaChild } from './derive';
-import { BroadcastRejected } from './model';
+import { BroadcastRejected, formatAmount } from './model';
 import type { Adapter, Network, Review, Transfer } from './model';
 
 const DEVNET_GENESIS = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
@@ -57,8 +57,14 @@ async function prepare(transfer: Transfer): Promise<Review> {
   const recipient = new PublicKey(transfer.recipient.trim());
   if (!PublicKey.isOnCurve(recipient.toBytes())) throw new Error('Enter a Solana wallet address.');
   if (amount > (1n << 64n) - 1n) throw new Error('Amount exceeds the Solana transfer limit.');
+  if (asset.token && recipient.equals(new PublicKey(asset.token))) {
+    throw new Error(`That’s the ${asset.symbol} mint address. Enter the recipient’s wallet address.`);
+  }
   const { blockhash, lastValidBlockHeight } = await rpc.getLatestBlockhash('confirmed');
   const tx = new Transaction({ feePayer: from, blockhash, lastValidBlockHeight });
+  // Solana only keeps accounts that hold at least this rent-exempt minimum, or nothing at all.
+  const minimum = BigInt(await rpc.getMinimumBalanceForRentExemption(0));
+  const sol = (lamports: bigint) => `${formatAmount(lamports, network.decimals)} ${network.symbol}`;
   let rent = 0n;
   if (asset.token) {
     const mint = new PublicKey(asset.token);
@@ -77,6 +83,9 @@ async function prepare(transfer: Transfer): Promise<Review> {
     }
     if (remaining !== 0n) throw new Error('Insufficient USDC.');
   } else {
+    if (amount < minimum && !(await rpc.getAccountInfo(recipient, 'confirmed'))) {
+      throw new Error(`This address has no SOL yet. Send at least ${sol(minimum)}, the minimum a new Solana account must hold.`);
+    }
     tx.add(SystemProgram.transfer({ fromPubkey: from, toPubkey: recipient, lamports: amount }));
   }
 
@@ -84,8 +93,13 @@ async function prepare(transfer: Transfer): Promise<Review> {
   if (quoted.value === null) throw new Error('Couldn’t estimate the Solana transaction fee.');
   const fee = BigInt(quoted.value) + rent;
   const debit = asset.token ? 0n : amount;
-  if (BigInt(await rpc.getBalance(from, 'confirmed')) < debit + fee) {
+  const balance = BigInt(await rpc.getBalance(from, 'confirmed'));
+  if (balance < debit + fee) {
     throw new Error('Insufficient SOL for the amount, fee, or recipient token account.');
+  }
+  const left = balance - debit - fee;
+  if (left > 0n && left < minimum && !recipient.equals(from)) {
+    throw new Error(`This would leave ${sol(left)}, below the ${sol(minimum)} minimum. Send less, or send everything except the fee.`);
   }
 
   return {

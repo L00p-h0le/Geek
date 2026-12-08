@@ -19,6 +19,17 @@ interface Session {
 
 const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ');
 
+/** Three distinct word positions, in order, so the backup check can't be passed by memorizing fixed slots. */
+function pickPositions() {
+  const picked = new Set<number>();
+  const random = new Uint32Array(1);
+  while (picked.size < 3) {
+    crypto.getRandomValues(random);
+    picked.add(random[0] % 12);
+  }
+  return [...picked].sort((a, b) => a - b);
+}
+
 export default function App() {
   const [step, setStep] = useState<Step>('welcome');
   const [draft, setDraft] = useState('');
@@ -30,11 +41,12 @@ export default function App() {
   const [error, setError] = useState('');
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const [session, setSession] = useState<Session | null>(null);
-  const positions = [2, 6, 10];
+  const [positions, setPositions] = useState(pickPositions);
 
   function start() {
     try {
       setDraft(generateMnemonic(wordlist));
+      setPositions(pickPositions());
       setClipboardStatus('');
       setAnswers(['', '', '']);
       setVisible(false);
